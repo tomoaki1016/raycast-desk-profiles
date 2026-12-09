@@ -1,10 +1,10 @@
 #!/bin/bash
 
 # @raycast.schemaVersion 1
-# @raycast.title ウインドウ配置 A を復元
+# @raycast.title 会社のウインドウ配置を復元
 # @raycast.mode compact
-# @raycast.icon 🅰️
+# @raycast.icon 🏢
 # @raycast.packageName ウインドウ配置
 # @raycast.description 登録済みの位置とサイズに、開いているウインドウを戻します。
 
-exec "$(/usr/bin/dirname "$0")/../bin/window-layout" restore a
+exec "$(/usr/bin/dirname "$0")/../bin/window-layout" restore work

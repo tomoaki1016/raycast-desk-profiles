@@ -12,20 +12,9 @@ private struct Failure: LocalizedError {
 }
 
 private enum Profile: String {
-    case a, b
+    case work, home
 
-    init?(argument: String) {
-        switch argument {
-        case "a", "work": self = .a
-        case "b", "home": self = .b
-        default: return nil
-        }
-    }
-
-    var label: String { "配置 \(rawValue.uppercased())" }
-
-    // Keep using the files created by earlier versions.
-    var filename: String { self == .a ? "work.json" : "home.json" }
+    var label: String { self == .work ? "会社" : "自宅" }
 }
 
 private struct LiveWindow {
@@ -184,7 +173,7 @@ private func place(_ window: LiveWindow, in target: CGRect) -> Bool {
 
 private func save(_ profile: Profile, to url: URL, displays: [Display]) throws {
     guard displays.filter({ $0.model != "built-in" }).count >= 2 else {
-        throw Failure("外部モニターを2台接続してから、\(profile.label) を保存してください。")
+        throw Failure("\(profile.label)の外部モニター2台を接続してから保存してください。")
     }
     let windows: [SavedWindow] = liveWindows().compactMap { window in
         guard let index = displayIndex(for: window.bounds, among: displays) else { return nil }
@@ -200,17 +189,17 @@ private func save(_ profile: Profile, to url: URL, displays: [Display]) throws {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     try encoder.encode(layout).write(to: url, options: .atomic)
-    print("\(profile.label) を保存しました（\(displays.count)画面・\(windows.count)ウインドウ）。")
+    print("\(profile.label)の配置を保存しました（\(displays.count)画面・\(windows.count)ウインドウ）。")
 }
 
 private func restore(_ profile: Profile, from url: URL, displays: [Display]) throws {
     guard FileManager.default.fileExists(atPath: url.path) else {
-        throw Failure("\(profile.label) の保存データがありません。先に保存コマンドを実行してください。")
+        throw Failure("\(profile.label)の配置がありません。先に保存コマンドを実行してください。")
     }
     let layout = try JSONDecoder().decode(Layout.self, from: Data(contentsOf: url))
     guard layout.version == 1,
           layout.windows.allSatisfy({ layout.displays.indices.contains($0.display) }) else {
-        throw Failure("\(profile.label) の保存データを読み込めません。")
+        throw Failure("\(profile.label)の保存データを読み込めません。")
     }
 
     let matches = matchDisplays(layout.displays, to: displays)
@@ -218,7 +207,7 @@ private func restore(_ profile: Profile, from url: URL, displays: [Display]) thr
     let missing = layout.displays.indices.filter { index in
         matches[index] == nil && (layout.displays[index].model != "built-in" || used.contains(index))
     }.map { layout.displays[$0].name }
-    guard missing.isEmpty else { throw Failure("\(profile.label) の画面が見つかりません（\(missing.joined(separator: "、"))）。") }
+    guard missing.isEmpty else { throw Failure("\(profile.label)の画面が見つかりません（\(missing.joined(separator: "、"))）。") }
 
     let savedByApp = Dictionary(grouping: layout.windows, by: \.app)
     let liveByApp = Dictionary(grouping: liveWindows(onlyApps: Set(savedByApp.keys)), by: \.app)
@@ -250,16 +239,15 @@ private func restore(_ profile: Profile, from url: URL, displays: [Display]) thr
         }
     }
 
-    let result = "\(profile.label) の復元結果（\(restored)件変更・\(alreadyPlaced)件配置済み・\(notFound)件未検出・\(failed)件未反映）。"
+    let result = "\(profile.label)の配置：\(restored)件変更・\(alreadyPlaced)件配置済み・\(notFound)件未検出・\(failed)件未反映。"
     guard restored + alreadyPlaced > 0 else { throw Failure(result) }
     print(result)
 }
 
 private func run() throws {
     let args = Array(CommandLine.arguments.dropFirst())
-    let usage = "window-layout <save|restore> <a|b>"
     if args == ["--help"] {
-        print("\(usage)\nwindow-layout status")
+        print("window-layout save|restore work|home\nwindow-layout status")
         return
     }
     if args == ["status"] {
@@ -268,8 +256,8 @@ private func run() throws {
         print("画面 \(names.count)台\(details)／アクセシビリティ \(AXIsProcessTrusted() ? "許可済み" : "未許可")")
         return
     }
-    guard args.count == 2, ["save", "restore"].contains(args[0]), let profile = Profile(argument: args[1]) else {
-        throw Failure("使い方\n\(usage)")
+    guard args.count == 2, ["save", "restore"].contains(args[0]), let profile = Profile(rawValue: args[1]) else {
+        throw Failure("使い方：window-layout save|restore work|home")
     }
     let displays = attachedDisplays()
     guard !displays.isEmpty else { throw Failure("画面にアクセスできません。ログイン中の Raycast から実行してください。") }
@@ -287,7 +275,7 @@ private func run() throws {
     defer { close(lock) }
     guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw Failure("別の保存または復元が進行中です。") }
 
-    let url = directory.appendingPathComponent(profile.filename)
+    let url = directory.appendingPathComponent(profile.rawValue + ".json")
     if args[0] == "save" {
         try save(profile, to: url, displays: displays)
     } else {
