@@ -1,4 +1,4 @@
-# Raycast Window Layout
+# Desk Profiles for Raycast
 
 macOS で開いているウインドウのモニター、位置、サイズを会社用と自宅用に保存します。Raycast の無料版から、接続先に対応する配置を呼び出せます。
 
