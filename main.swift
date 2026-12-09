@@ -19,10 +19,22 @@ private enum Profile: String {
 
 private struct LiveWindow {
     let app: String
+    let application: AXUIElement
     let element: AXUIElement
     let identity: WindowIdentity
     let bounds: CGRect
 }
+
+private typealias GetWindowNumber = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
+
+// Resolve the private AX-to-WindowServer lookup at runtime so title matching
+// still works on macOS versions where this symbol is unavailable.
+private let getWindowNumber: GetWindowNumber? = {
+    guard let handle = dlopen(nil, RTLD_LAZY) else { return nil }
+    defer { dlclose(handle) }
+    guard let symbol = dlsym(handle, "_AXUIElementGetWindow") else { return nil }
+    return unsafeBitCast(symbol, to: GetWindowNumber.self)
+}()
 
 private func attachedDisplays() -> [Display] {
     NSScreen.screens.compactMap { screen in
@@ -84,6 +96,13 @@ private func digest(_ value: CFTypeRef?) -> String? {
     return Data(SHA256.hash(data: Data(text.utf8))).base64EncodedString()
 }
 
+private func windowInstance(_ element: AXUIElement, of application: NSRunningApplication) -> WindowInstance? {
+    var number = kCGNullWindowID
+    guard let getWindowNumber, let launchDate = application.launchDate,
+          getWindowNumber(element, &number) == .success, number != kCGNullWindowID else { return nil }
+    return WindowInstance(number: number, pid: application.processIdentifier, launchDate: launchDate)
+}
+
 private func liveWindows(onlyApps: Set<String>? = nil) -> [LiveWindow] {
     var windows: [LiveWindow] = []
     for application in NSWorkspace.shared.runningApplications {
@@ -102,8 +121,10 @@ private func liveWindows(onlyApps: Set<String>? = nil) -> [LiveWindow] {
                   let bounds = geometry(element) else { continue }
             windows.append(LiveWindow(
                 app: app,
+                application: appElement,
                 element: element,
                 identity: WindowIdentity(
+                    instance: windowInstance(element, of: application),
                     identifier: digest(read(element, kAXIdentifierAttribute)),
                     title: digest(read(element, kAXTitleAttribute))
                 ),
@@ -122,14 +143,30 @@ private func place(_ window: LiveWindow, in target: CGRect) -> Bool {
     }
     let positionKey = kAXPositionAttribute as CFString
     let sizeKey = kAXSizeAttribute as CFString
-    for attempt in 0..<2 {
-        if attempt == 0 {
-            AXUIElementSetAttributeValue(window.element, positionKey, position)
+
+    // Enhanced UI can animate individual writes, making a move overlap its resize.
+    let enhancedUI = "AXEnhancedUserInterface"
+    let restoreEnhancedUI: Bool
+    if read(window.application, enhancedUI) as? Bool == true {
+        restoreEnhancedUI = AXUIElementSetAttributeValue(window.application, enhancedUI as CFString, kCFBooleanFalse) == .success
+    } else {
+        restoreEnhancedUI = false
+    }
+    defer {
+        if restoreEnhancedUI {
+            AXUIElementSetAttributeValue(window.application, enhancedUI as CFString, kCFBooleanTrue)
         }
+    }
+
+    for _ in 0..<2 {
+        // Shrink before moving if necessary, then retry the size on the destination display.
         AXUIElementSetAttributeValue(window.element, sizeKey, size)
         AXUIElementSetAttributeValue(window.element, positionKey, position)
-        if geometry(window.element)?.isNear(target) == true { return true }
-        if attempt == 0 { Thread.sleep(forTimeInterval: 0.08) }
+        AXUIElementSetAttributeValue(window.element, sizeKey, size)
+        for check in 0..<5 {
+            if check > 0 { Thread.sleep(forTimeInterval: 0.05) }
+            if geometry(window.element)?.isNear(target) == true { return true }
+        }
     }
     return false
 }
@@ -188,7 +225,10 @@ private func restore(_ profile: Profile, from url: URL, displays: [Display]) thr
             }
             let window = savedWindows[old]
             guard let screen = matches[window.display] else { continue }
-            let target = window.relativeBounds.placed(in: displays[screen].visibleBounds)
+            let target = window.relativeBounds.placed(
+                in: displays[screen].visibleBounds,
+                savedArea: layout.displays[window.display].visibleBounds
+            )
             if live[new].bounds.isNear(target) {
                 alreadyPlaced += 1
             } else if place(live[new], in: target) {

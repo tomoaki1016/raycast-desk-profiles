@@ -9,7 +9,14 @@ struct Display: Codable, Equatable {
     let visibleBounds: CGRect
 }
 
+struct WindowInstance: Codable, Equatable {
+    let number: CGWindowID
+    let pid: Int32
+    let launchDate: Date
+}
+
 struct WindowIdentity: Codable {
+    let instance: WindowInstance?
     let identifier: String?
     let title: String?
 }
@@ -37,12 +44,22 @@ extension CGRect {
         )
     }
 
-    func placed(in area: CGRect) -> CGRect {
-        let width = min(max(1, self.width * area.width), area.width)
-        let height = min(max(1, self.height * area.height), area.height)
+    func placed(in area: CGRect, savedArea: CGRect) -> CGRect {
+        let frame = CGRect(
+            x: area.minX + minX * area.width,
+            y: area.minY + minY * area.height,
+            width: width * area.width,
+            height: height * area.height
+        )
+        // Keep the original geometry on a same-sized work area, including windows
+        // intentionally extending past an edge.
+        guard area.size != savedArea.size else { return frame }
+
+        let width = min(max(1, frame.width), area.width)
+        let height = min(max(1, frame.height), area.height)
         return CGRect(
-            x: min(max(area.minX, area.minX + minX * area.width), area.maxX - width),
-            y: min(max(area.minY, area.minY + minY * area.height), area.maxY - height),
+            x: min(max(area.minX, frame.minX), area.maxX - width),
+            y: min(max(area.minY, frame.minY), area.maxY - height),
             width: width,
             height: height
         ).integral
@@ -97,7 +114,7 @@ func matchWindows(_ saved: [WindowIdentity], to live: [WindowIdentity]) -> [Int:
     var matches: [Int: Int] = [:]
     var remaining = Set(live.indices)
 
-    for key in [\WindowIdentity.identifier, \WindowIdentity.title] {
+    func match<Value: Equatable>(_ key: KeyPath<WindowIdentity, Value?>) {
         let unmatched = saved.indices.filter { matches[$0] == nil }
         for index in unmatched {
             guard let value = saved[index][keyPath: key],
@@ -109,6 +126,10 @@ func matchWindows(_ saved: [WindowIdentity], to live: [WindowIdentity]) -> [Int:
             }
         }
     }
+
+    match(\.instance)
+    match(\.identifier)
+    match(\.title)
 
     let unmatched = saved.indices.filter { matches[$0] == nil }
     if unmatched.count == 1, remaining.count == 1,
